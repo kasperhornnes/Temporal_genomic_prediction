@@ -1,0 +1,29 @@
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+
+# R / RStudio
+.Rproj.user/
+.Rhistory
+.RData
+.RDataTmp*
+.Ruserdata
+
+# macOS
+.DS_Store
+
+# Research data
+data/
+
+# Generated model/cache files
+results/cache/
+results/models/
+
+# External software
+PLINK/
+
+# Temporary files
+*.tmp
+*.temp
+*~
