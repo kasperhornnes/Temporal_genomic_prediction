@@ -1,21 +1,9 @@
 # =============================================================================
 # 01_prepare_data.R
 #
-# Prepare phenotype and genotype data for genomic prediction analyses.
-#
-# This file:
-#   1. Checks required files/programs
-#   2. Performs overall genomic QC
-#   3. Selects and cleans phenotype observations
-#   4. Performs genomic QC for the final analysis individuals
-#
-# It does NOT:
-#   - Create temporal train/test splits
-#   - Fit prediction models
-#   - Create the GRM
-#   - Calculate prediction accuracy
+# Prepare phenotype data and QC-filtered genotypes for genomic prediction.
+# Requires the utility functions in func.R.
 # =============================================================================
-
 
 prepare_data <- function(
     pheno_file,
@@ -32,45 +20,30 @@ prepare_data <- function(
       maf = 0.01
     ),
     ncores = 8,
-    mem = 8 * 6000
+    mem = 8 * 6000,
+    qc_dir = NULL
 ) {
 
-  # ---------------------------------------------------------------------------
-  # 1. Check input files
-  # ---------------------------------------------------------------------------
-
+  # Check required input files and PLINK
   if (!file.exists(pheno_file)) {
     stop("Phenotype file not found: ", pheno_file)
   }
 
   missing_geno_files <- orig_geno_files[!file.exists(orig_geno_files)]
-
   if (length(missing_geno_files) > 0) {
-    stop(
-      "Missing genotype file(s):\n",
-      paste(missing_geno_files, collapse = "\n")
-    )
+    stop("Missing genotype file(s):\n", paste(missing_geno_files, collapse = "\n"))
+  }
+
+  if (!file.exists(froh_file)) {
+    stop("FROH file not found: ", froh_file)
   }
 
   if (!file.exists(get_plink_path())) {
     stop("PLINK executable not found at: ", get_plink_path())
   }
 
-
-
-  # ---------------------------------------------------------------------------
-  # 2. Find all genotyped individuals
-  # ---------------------------------------------------------------------------
-
-  genotyped_inds <- get_genotyped_inds(
-    fam_file = orig_geno_files[3],
-    sel = 1
-  )
-
-
-  # ---------------------------------------------------------------------------
-  # 3. Overall genotype QC
-  # ---------------------------------------------------------------------------
+  # Overall genomic quality control
+  genotyped_inds <- get_genotyped_inds(orig_geno_files[3], sel = 1)
 
   qc_overall <- do_qc(
     fam_file = orig_geno_files[3],
@@ -79,21 +52,13 @@ prepare_data <- function(
     qc_filt = qc_filters,
     keep_inds = genotyped_inds,
     sys = "",
-    resp = "overall"
+    resp = "overall",
+    out_dir = if (is.null(qc_dir)) NULL else file.path(qc_dir, "overall")
   )
 
+  genotyped_inds_qc <- get_genotyped_inds(qc_overall[2], sel = 1)
 
-  # Individuals remaining after QC
-  genotyped_inds_qc <- get_genotyped_inds(
-    fam_file = qc_overall[2],
-    sel = 1
-  )
-
-
-  # ---------------------------------------------------------------------------
-  # 4. Prepare phenotype data
-  # ---------------------------------------------------------------------------
-
+  # Select phenotype observations for the analysis
   pheno_data <- pheno_wrangle(
     filepath = pheno_file,
     genotyped_inds = genotyped_inds_qc,
@@ -102,22 +67,11 @@ prepare_data <- function(
     testing = testing
   )
 
+  pheno_data$year_num <- as.numeric(as.character(pheno_data$year))
 
-  # Numeric year is useful for all temporal analyses
-  pheno_data$year_num <- as.numeric(
-    as.character(pheno_data$year)
-  )
-
-  # Add genomic inbreeding coefficient
-  froh <- data.table::fread(
-    froh_file,
-    data.table = FALSE
-  )
-
-  idx <- match(
-    as.character(pheno_data$ringnr),
-    as.character(froh$FID)
-  )
+  # Match genomic inbreeding coefficients by bird ID
+  froh <- data.table::fread(froh_file, data.table = FALSE)
+  idx <- match(as.character(pheno_data$ringnr), as.character(froh$FID))
 
   if (all(is.na(idx))) {
     stop("No phenotype IDs matched the FROH file.")
@@ -125,16 +79,34 @@ prepare_data <- function(
 
   pheno_data$f_roh <- froh[["FROH2.5"]][idx]
 
-  message(
-    "Added f_roh: ",
-    "f_roh" %in% names(pheno_data)
+  unique_birds <- !duplicated(pheno_data$ringnr)
+  n_birds <- sum(unique_birds)
+  n_unmatched <- sum(is.na(idx[unique_birds]))
+  n_missing_froh <- sum(
+    !is.na(idx[unique_birds]) & is.na(pheno_data$f_roh[unique_birds])
   )
 
+  if (n_unmatched > 0) {
+    warning(
+      "FROH: ", n_unmatched, " of ", n_birds,
+      " birds have no match in the FROH file (",
+      round(100 * n_unmatched / n_birds, 2), "%)."
+    )
+  }
 
-  # ---------------------------------------------------------------------------
-  # 5. Final genotype QC for individuals in this phenotype dataset
-  # ---------------------------------------------------------------------------
+  if (n_missing_froh > 0) {
+    warning(
+      "FROH: ", n_missing_froh, " of ", n_birds,
+      " birds are matched but have a missing FROH2.5 value (",
+      round(100 * n_missing_froh / n_birds, 2), "%)."
+    )
+  }
 
+  if (n_unmatched == 0 && n_missing_froh == 0) {
+    message("FROH: All ", n_birds, " birds matched successfully.")
+  }
+
+  # Final genomic QC for phenotyped individuals
   analysis_inds <- unique(pheno_data$ringnr)
 
   geno_files <- do_qc(
@@ -144,28 +116,21 @@ prepare_data <- function(
     qc_filt = qc_filters,
     keep_inds = analysis_inds,
     sys = sys_name,
-    resp = response
+    resp = response,
+    out_dir = if (is.null(qc_dir)) NULL else file.path(qc_dir, "analysis")
   )
 
+  qc_inds <- as.character(get_genotyped_inds(geno_files[2], sel = 1))
+  if (length(qc_inds) != length(analysis_inds) ||
+      !setequal(qc_inds, as.character(analysis_inds))) {
+    stop("Final QC individuals do not match phenotype individuals.")
+  }
 
-  # ---------------------------------------------------------------------------
-  # 6. Basic checks / summary
-  # ---------------------------------------------------------------------------
-
+  # Summary
   message("Data preparation complete.")
   message("Number of phenotype observations: ", nrow(pheno_data))
   message("Number of unique individuals: ", length(analysis_inds))
-  message(
-    "Years: ",
-    min(pheno_data$year_num),
-    " - ",
-    max(pheno_data$year_num)
-  )
-
-
-  # ---------------------------------------------------------------------------
-  # 7. Return common analysis data
-  # ---------------------------------------------------------------------------
+  message("Years: ", min(pheno_data$year_num), " - ", max(pheno_data$year_num))
 
   list(
     pheno_data = pheno_data,

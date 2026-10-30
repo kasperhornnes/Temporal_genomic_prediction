@@ -1,20 +1,10 @@
-# =============================================================================
+# ============================================================
 # 03_gblup.R
 #
-# Functions for temporal genomic prediction using GBLUP.
-#
-# This file:
-#   - Defines the GBLUP model
-#   - Creates temporal train/test splits
-#   - Creates training-data priors
-#   - Fits one temporal GBLUP scenario
-#
-# Evaluation is handled elsewhere.
-# =============================================================================
-
+# Fit temporal genomic prediction models using GBLUP.
+# ============================================================
 
 make_gblup_effects <- function() {
-
   c(
     "1",
 
@@ -42,18 +32,9 @@ make_gblup_effects <- function() {
   )
 }
 
-#making temporal trainging and testing splits
-
-
-make_temporal_prior <- function(
-    pheno_data,
-    train_rows
-) {
-
-  training_variance <- var(
-    pheno_data$y[train_rows],
-    na.rm = TRUE
-  )
+make_temporal_prior <- function(pheno_data, train_rows) {
+  # Estimate prior parameters using training phenotypes only
+  training_variance <- var(pheno_data$y[train_rows], na.rm = TRUE)
 
   make_prior(
     pc_prec_upper_var = training_variance / 3,
@@ -67,40 +48,25 @@ fit_temporal_gblup <- function(
     inverse_relatedness_matrix,
     train_years,
     verbose = TRUE,
-    control.compute.config = FALSE
+    control.compute.config = FALSE,
+    test_handling = c("remove", "NA")
 ) {
+  test_handling <- match.arg(test_handling)
 
-  # ---------------------------------------------------------------------------
-  # 1. Define training data
-  # ---------------------------------------------------------------------------
-
+  # Select training observations
   split <- make_training_split(
     pheno_data = pheno_data,
     train_years = train_years
   )
 
-
-  # ---------------------------------------------------------------------------
-  # 2. Prior based only on training phenotypes
-  # ---------------------------------------------------------------------------
-
+  # Define prior and model effects
   prior <- make_temporal_prior(
     pheno_data = pheno_data,
     train_rows = split$train_rows
   )
-
-
-  # ---------------------------------------------------------------------------
-  # 3. Model effects
-  # ---------------------------------------------------------------------------
-
   effects_vec <- make_gblup_effects()
 
-
-  # ---------------------------------------------------------------------------
-  # 4. Fit GBLUP
-  # ---------------------------------------------------------------------------
-
+  # Fit GBLUP
   fit <- run_gp_training(
     pheno_data = pheno_data,
     train_rows = split$train_rows,
@@ -108,27 +74,18 @@ fit_temporal_gblup <- function(
     effects_vec = effects_vec,
     prior = prior,
     verbose = verbose,
-    control.compute.config = control.compute.config
+    control.compute.config = control.compute.config,
+    test_handling = test_handling
   )
 
-
-  # ---------------------------------------------------------------------------
-  # 5. Store information about the experiment
-  # ---------------------------------------------------------------------------
-
+  # Store training information for evaluation
   fit$train_rows <- split$train_rows
   fit$train_years <- split$train_years
   fit$training_birds <- split$training_birds
-
   fit$n_training_obs <- split$n_training_obs
   fit$n_training_birds <- split$n_training_birds
-
-  fit$last_training_year <- max(
-    split$train_years
-  )
-
+  fit$last_training_year <- max(split$train_years)
   fit$method <- "GBLUP"
-
 
   fit
 }

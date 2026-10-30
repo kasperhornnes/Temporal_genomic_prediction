@@ -1,132 +1,78 @@
-# =============================================================================
+# ============================================================
 # 02_make_grm.R
 #
-# Create the genomic relatedness matrix (GRM) for GBLUP.
-#
-# Input:
-#   - Output from prepare_data()
-#
-# Output:
-#   - GRM
-#   - inverse GRM
-#   - paths to GRM files
-#
-# This file is specific to GRM-based models such as GBLUP.
-# =============================================================================
+# Construct the genomic relatedness matrix (GRM) for GBLUP.
+# ============================================================
 
 make_analysis_grm <- function(
     prepared,
     bfile = NULL,
     ncores = 8,
-    mem = 8 * 6000
+    mem = 8 * 6000,
+    out_dir = NULL
 ) {
 
-  # ---------------------------------------------------------------------------
-  # 1. Extract prepared objects
-  # ---------------------------------------------------------------------------
-
+  # Extract prepared phenotype and genotype data
   pheno_data <- prepared$pheno_data
   geno_files <- prepared$geno_files
   qc_filters <- prepared$qc_filters
   response <- prepared$response
   sys_name <- prepared$sys_name
+  analysis_inds <- unique(pheno_data$ringnr)
 
-  analysis_inds <- unique(
-    pheno_data$ringnr
-  )
-
-
-  # ---------------------------------------------------------------------------
-  # 2. Choose genotype data
-  # ---------------------------------------------------------------------------
-
+  # Select QC genotypes or a supplied dataset (e.g. LD-pruned SNPs from BPCRR)
   if (is.null(bfile)) {
-
-    # Original QC'ed genotype data
-    bfile <- sub(
-      "\\.fam$",
-      "",
-      geno_files[2]
-    )
-
-    geno_set <- paste0(
-      sys_name,
-      "_70K"
-    )
-
+    bfile <- sub("\\.fam$", "", geno_files[2])
+    geno_set <- paste0(sys_name, "_70K")
   } else {
-
-    # Supplied genotype data, e.g. LD-pruned data
-    geno_set <- paste0(
-      sys_name,
-      "_70K_LDpruned"
-    )
+    geno_set <- paste0(sys_name, "_70K_LDpruned")
   }
 
+  # Confirm genotype and phenotype individuals match
+  fam_file <- paste0(bfile, ".fam")
+  if (!file.exists(fam_file)) {
+    stop("PLINK .fam file is missing: ", fam_file)
+  }
 
-  # ---------------------------------------------------------------------------
-  # 3. Create raw GRM files
-  # ---------------------------------------------------------------------------
+  geno_inds <- as.character(get_genotyped_inds(fam_file, sel = 1))
+  if (length(geno_inds) != length(analysis_inds) ||
+      !setequal(geno_inds, as.character(analysis_inds))) {
+    stop("GRM genotype individuals do not match phenotype individuals.")
+  }
 
+  # Construct raw GRM files using PLINK
   grm_files <- make_raw_grm(
     analysis_inds = analysis_inds,
-
     bfile = bfile,
-
     frq_file = geno_files[5],
-
     genorate_ind = qc_filters$genorate_ind,
     genorate_snp = qc_filters$genorate_snp,
-
     ncores = ncores,
     mem = mem,
-
     maf = qc_filters$maf,
-
     response = response,
-    geno_set = geno_set
+    geno_set = geno_set,
+    out_dir = out_dir
   )
 
-
-  # ---------------------------------------------------------------------------
-  # 4. Load GRM and compute inverse GRM
-  # ---------------------------------------------------------------------------
-
+  # Compute the scaled GRM and its inverse
   grm_obj <- compute_grm_obj(
     frq_file = geno_files[5],
     rel_file = grm_files[2],
     id_file = grm_files[1],
     bim_file = grm_files[3],
-
     pheno_data = pheno_data,
-
     id_col = 1
   )
 
+  # Validate GRM dimensions and individual IDs
+  if (nrow(grm_obj$grm) != length(analysis_inds) ||
+      anyNA(rownames(grm_obj$grm)) ||
+      !setequal(rownames(grm_obj$grm), as.character(seq_along(analysis_inds)))) {
+    stop("GRM dimensions or individual IDs do not match phenotype data.")
+  }
 
-  # ---------------------------------------------------------------------------
-  # 5. Summary
-  # ---------------------------------------------------------------------------
-
-  message("GRM construction complete.")
-  message(
-    "GRM dimensions: ",
-    nrow(grm_obj$grm),
-    " x ",
-    ncol(grm_obj$grm)
-  )
-
-  message(
-    "Inverse GRM dimensions: ",
-    nrow(grm_obj$inv_grm),
-    " x ",
-    ncol(grm_obj$inv_grm)
-  )
-
-
-  # ---------------------------------------------------------------------------
-  # 6. Return
-  # ---------------------------------------------------------------------------
+  message("GRM construction complete: ", nrow(grm_obj$grm), " individuals.")
 
   list(
     grm = grm_obj$grm,

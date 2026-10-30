@@ -1,7 +1,7 @@
-# =============================================================================
-#                            Setup
-# =============================================================================
-# ---- Packages ----
+# Temporal genomic prediction
+# Fit GBLUP and BPCRR on years 1998 through the cutoff and evaluate later years.
+
+# Setup
 library(INLA)
 library(dplyr)
 library(data.table)
@@ -10,8 +10,6 @@ library(HDInterval)
 library(ggplot2)
 library(tidyr)
 
-
-#load utility functions and separate r files
 source("r/func.R")
 source("r/01_prepare_data.R")
 source("r/02_make_pcs.R")
@@ -21,17 +19,9 @@ source("r/03_gblup.R")
 source("r/04_evaluation.R")
 source("r/05_plotting.R")
 
-#For reproducability
-set.seed(2)
-
-
-# =============================================================================
-#                            Analysis settings
-# =============================================================================
-
-
-
-# ---- Subsetting the phenotype data ----
+# Experiment settings
+random_seed <- 2
+set.seed(random_seed)
 
 # response_colname <- "body_mass"
 # response <- "mass"
@@ -42,78 +32,75 @@ set.seed(2)
 response_colname <- "thr_wing"
 response <- "wing"
 
-####### Helgeland islands:
+# Helgeland islands
 isls <- c(20, 22, 23, 24, 26, 27, 28, 33, 331, 332, 34, 35, 38)
 sys_name <- "helgeland"
-####### Southern islands:
-# isls <- c(60, 61, 63, 67, 68),
+
+# Southern islands
+# isls <- c(60, 61, 63, 67, 68)
 # sys_name <- "southern"
-####### Helgeland and southern together:
-# isls <- c(c(20, 22, 23, 24, 26, 27, 28, 33, 331, 332, 34, 35, 38),
-#           c(60, 61, 63, 67, 68))
+
+# Helgeland and southern islands together
+# isls <- c(
+#   20, 22, 23, 24, 26, 27, 28, 33, 331, 332, 34, 35, 38,
+#   60, 61, 63, 67, 68
+# )
 # sys_name <- "all"
 
-# Development subset, NULL to have all observations
+# NULL uses all available observations.
 testing_n <- NULL
 
-#number of pcs in the BPCRR model, and number of pcs available from the PCA
 n_pcs_available <- 1000
-n_pcs_model <- 800
+n_pcs_model <- 1000
+pc_prior <- "inla_default"  # "inla_default" or "fixed"
+varA_prior <- NULL          # For a fixed prior, body mass: 5.2 * 0.3
 
-#prior for the PCs in the BPCRR model, either "inla_default" or "fixed"
-pc_prior <- "inla_default"
-varA_prior = NULL #(bodymass: 5.2 * 0.3)
+cutoff_year <- 2010
+base_train_years <- 1998:cutoff_year
+target_years <- 2011:2020
 
-#cutoff year for training, and the years to evaluate after the cutoff
-cutoff_year <- 2005
-target_years <- 2006:2020
 
-# =============================================================================
-#                            Cache / results
-# =============================================================================
+# Set n_boot = 0 to skip calculating confidence intervals.
+n_boot <- 0
+show_bootstrap <- FALSE
+save_plots <- TRUE
+compare_years <- c(2011, 2020)
 
+# Cache and file paths
 cache_dir <- "results/cache"
 model_dir <- "results/models"
+force_refit <- FALSE
+
+# Increase when changing the data, QC settings, or LD-pruning rules.
+analysis_version <- "v1"
+testing_tag <- if (is.null(testing_n)) {
+  "all"
+} else {
+  paste0("n", testing_n, "_seed", random_seed)
+}
+run_tag <- paste(sys_name, response, testing_tag, analysis_version, sep = "_")
+
+qc_dir <- file.path("data", "qc_runs", run_tag)
+pcs_dir <- file.path("data", "bpcrr_pca", run_tag)
+grm_dir <- file.path("data", "grm_runs", run_tag)
 
 dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
 dir.create(model_dir, recursive = TRUE, showWarnings = FALSE)
 
-# Set TRUE when you deliberately want to rerun everything
-force_refit <- FALSE
-
-
-
-testing_tag <- if (is.null(testing_n)) {
-  "all"
-} else {
-  paste0("n", testing_n)
-}
-
-
-# ---- File paths ----
-
 pheno_file <- "data/AdultMorphology_20241117.csv"
-
 orig_geno_files <- paste0(
   "data/combined_200k_70k_sparrow_genotype_data/",
   "combined_200k_70k_helgeland_south_corrected_snpfiltered_2024-02-05",
   c(".map", ".ped", ".fam", ".bim", ".bed")
 )
 
-
-# =============================================================================
-#                            Prepare data
-# =============================================================================
-prepared_file <- file.path(
-  cache_dir,
-  paste0("prepared_", sys_name, "_", response, "_", testing_tag, ".rds")
-)
+# Prepare data
+prepared_file <- file.path(cache_dir, paste0("prepared_", run_tag, ".rds"))
 
 prepared <- load_or_run(
   file = prepared_file,
   force = force_refit,
   fun = function() {
-
     prepare_data(
       pheno_file = pheno_file,
       orig_geno_files = orig_geno_files,
@@ -122,111 +109,78 @@ prepared <- load_or_run(
       froh_file = "data/FROH2.5_helgeland.txt",
       response_colname = response_colname,
       response = response,
-      testing = testing_n
+      testing = testing_n,
+      qc_dir = qc_dir
     )
   }
 )
 
 pheno_data <- prepared$pheno_data
 
-# =============================================================================
-#                      Create GRM for GBLUP and PCs for BPCRR
-# =============================================================================
 
-
-
+# Construct PCs and GRM
 pcs_file <- file.path(
-  cache_dir,
-  paste0("pcs_", sys_name, "_", response, "_", testing_tag, "_nPCs_max=", n_pcs_available, ".rds")
+  cache_dir, paste0("pcs_", run_tag, "_nPCs_max=", n_pcs_available, ".rds")
 )
 
 pcs <- load_or_run(
   file = pcs_file,
   force = force_refit,
   fun = function() {
-
     make_bpcrr_pcs(
       prepared = prepared,
       n_pcs = n_pcs_available,
-      out_dir = file.path(
-        "data",
-        "bpcrr_pca",
-        paste0(sys_name, "_", response)
-      )
+      out_dir = pcs_dir
     )
   }
 )
 
-grm_file <- file.path(
-  cache_dir,
-  paste0("grm_", sys_name, "_", response, "_", testing_tag, "LDpruned.rds")
-)
+grm_file <- file.path(cache_dir, paste0("grm_", run_tag, "_LDpruned.rds"))
 
 grm <- load_or_run(
   file = grm_file,
   force = force_refit,
   fun = function() {
-
     make_analysis_grm(
       prepared = prepared,
       bfile = pcs$pruned_bfile,
+      out_dir = grm_dir
     )
   }
 )
 
-
-# =============================================================================
-#         Fitting the genomic animal model and the BPCRR, train before 2005
-# =============================================================================
-
-
-
-base_train_years <- sort(
-  unique(
-    pheno_data$year_num[
-      pheno_data$year_num <= cutoff_year
-    ]
-  )
-)
-
+# Fit GBLUP and BPCRR
 gblup_file <- file.path(
   model_dir,
-  paste0("gblup_", sys_name, "_", response,
-         "_", testing_tag, "_cutoff_", cutoff_year
-         , "LDpruned.rds")
+  paste0("gblup_", run_tag, "_cutoff_", cutoff_year, "_LDpruned.rds")
 )
 
 fit_gblup <- load_or_run(
   file = gblup_file,
   force = force_refit,
   fun = function() {
-
-    fit_gblup <- fit_temporal_gblup(
+    fit_temporal_gblup(
       pheno_data = pheno_data,
       inverse_relatedness_matrix = grm$inv_grm,
       train_years = base_train_years
-
     )
   }
 )
 
-
-
-
 bpcrr_file <- file.path(
   model_dir,
   paste0(
-    "bpcrr_", sys_name, "_", response,
-    "_", testing_tag, "_cutoff_", cutoff_year,
+    "bpcrr_", run_tag, "_cutoff_", cutoff_year,
     "_prior_", pc_prior,
-    "_nPCs=", n_pcs_model, ".rds"))
+    "_nPCs=", n_pcs_model, ".rds"
+  )
+)
 
 fit_bpcrr <- load_or_run(
   file = bpcrr_file,
   force = force_refit,
   fun = function() {
-
-    fit_bpcrr <- fit_temporal_bpcrr(
+    fit_temporal_bpcrr(
       pheno_data = pheno_data,
       pcs = pcs,
       train_years = base_train_years,
@@ -237,38 +191,23 @@ fit_bpcrr <- load_or_run(
   }
 )
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-# =============================================================================
-#              Evaluate all available years after cutoff
-# =============================================================================
-
-
+# Evaluate prediction accuracy
 eval_gblup <- evaluate_target_years(
   fit = fit_gblup,
   pheno_data = pheno_data,
   target_years = target_years,
-  method = "GBLUP"
+  method = "GBLUP",
+  n_boot = n_boot,
+  bootstrap_seed = random_seed
 )
 
 eval_bpcrr <- evaluate_target_years(
   fit = fit_bpcrr,
   pheno_data = pheno_data,
   target_years = target_years,
-  method = "BPCRR"
+  method = "BPCRR",
+  n_boot = n_boot,
+  bootstrap_seed = random_seed
 )
 
 evaluation_all_years <- dplyr::bind_rows(
@@ -276,126 +215,127 @@ evaluation_all_years <- dplyr::bind_rows(
   eval_bpcrr$summary
 )
 
-
-# =============================================================================
-#             Calculating relatedness between training and test sets
-# =============================================================================
-
+# Calculate genomic relatedness
 relatedness_by_year <- calculate_temporal_relatedness(
   pheno_data = pheno_data,
   grm = grm$grm,
-  cutoff_year = cutoff_year
+  train_years = base_train_years,
+  target_years = target_years
 )
 
 relatedness_by_year
 
-
-# =============================================================================
-#                       Plotting
-# =============================================================================
-
+# Plot results
 plot_unseen <- plot_unseen_accuracy(
   evaluation_data = evaluation_all_years,
   min_year = min(target_years),
-  max_year = max(target_years)
+  max_year = max(target_years),
+  show_ci = show_bootstrap
 )
 
-plot_unseen
-
 plot_relatedness <- plot_relatedness_over_time(
-  relatedness_by_year,
+  relatedness_data = relatedness_by_year,
   min_year = min(target_years),
   max_year = max(target_years)
 )
-
-plot_relatedness
 
 plot_rel_hist <- plot_relatedness_histogram_compare(
   pheno_data = pheno_data,
   grm = grm$grm,
   train_years = base_train_years,
-  compare_years = c(2006, 2016),
+  compare_years = compare_years,
   unseen_only = TRUE,
-  bins = 200
+  bins = 50
 )
 
-plot_rel_hist
+plot_rel_hist_zoom <- plot_relatedness_histogram_compare(
+  pheno_data = pheno_data,
+  grm = grm$grm,
+  train_years = base_train_years,
+  compare_years = compare_years,
+  unseen_only = TRUE,
+  bins = 50,
+  min_relatedness = 0.2
+)
+
+print(plot_unseen)
+print(plot_relatedness)
+print(plot_rel_hist)
+print(plot_rel_hist_zoom)
+
+# Save understanding plots
+if (save_plots) {
+  plot_dir <- file.path(
+    "results", "plots", "understanding",
+    paste0(run_tag, "_cutoff_", cutoff_year)
+  )
+  dir.create(plot_dir, recursive = TRUE, showWarnings = FALSE)
+
+  plots <- list(
+    accuracy_unseen = plot_unseen,
+    relatedness_over_time = plot_relatedness,
+    relatedness_single_birds = plot_rel_hist,
+    relatedness_single_birds_zoom = plot_rel_hist_zoom
+  )
+  plot_widths <- c(9, 9, 12, 12)
+  plot_heights <- c(5.5, 8, 5.5, 5.5)
+
+  for (i in seq_along(plots)) {
+    ggplot2::ggsave(
+      filename = file.path(plot_dir, paste0(names(plots)[i], ".png")),
+      plot = plots[[i]],
+      width = plot_widths[i],
+      height = plot_heights[i],
+      units = "in",
+      dpi = 300,
+      bg = "white"
+    )
+  }
+
+  message("Understanding plots saved to: ", plot_dir)
+}
 
 
+# Report plot (run separately when needed)
 
+#source("scripts/plot_cutoff_prediction.R")
 
-#testing the corralation between running the model with the test phenotypes as NA, versus removing test rows
-# =============================================================================
-#                   Comparing full fit vs train only
-# =============================================================================
+# Additional experiment diagnostics
 
+# Compare the model fitted with test phenotypes set to NA versus test rows removed.
 
-#
-#
-#
-# source("r/test_full_vs_train_only.R")
-#
-# gblup_train <- fit_temporal_gblup(
-#   pheno_data = pheno_data,
-#   inverse_relatedness_matrix = grm$inv_grm,
-#   cutoff_year = 2005,
-#   verbose = TRUE
-# )
-#
-# gblup_full <- fit_gblup_full_na(
-#   pheno_data = pheno_data,
-#   inverse_relatedness_matrix = grm$inv_grm,
-#   cutoff_year = 2005,
-#   verbose = TRUE
-# )
-#
-#
-# bpcrr_train <- fit_temporal_bpcrr(
-#   pheno_data = pheno_data,
-#   pcs = pcs,
-#   cutoff_year = 2005,
-#   n_pcs = 100,
-#   verbose = TRUE
-# )
-#
-# bpcrr_full <- fit_bpcrr_full_na(
-#   pheno_data = pheno_data,
-#   pcs = pcs,
-#   cutoff_year = 2005,
-#   n_pcs = 100,
-#   verbose = TRUE
-# )
-#
-# compare_bv_fits(
-#   gblup_full,
-#   gblup_train
-# )
-#
-# compare_bpcrr_bv_fits(
-#   bpcrr_full,
-#   bpcrr_train,
-#   pcs
-# )
-#
-# compare_target_bv(
-#   gblup_full,
-#   gblup_train,
-#   pheno_data,
-#   target_year = 2006
-# )
-#
-# compare_target_bv(
-#   bpcrr_full,
-#   bpcrr_train,
-#   pheno_data,
-#   target_year = 2006
-# )
-#
-# gblup_horizon_comparison <- compare_bv_horizons(
-#   fit_full = gblup_full,
-#   fit_train = gblup_train,
-#   pheno_data = pheno_data,
-#   cutoff_year = 2005
-# )
-#
-# gblup_horizon_comparison
+# source('r/06_compare_test_handling_fixed.R')
+
+# overall_results <- read.csv("results/test_handling_comparison/helgeland_mass_n2500_cutoff2005_pcs1500_inla_default/01_bv_overall.csv")
+# overall_results
+# hyperparams_result <- read.csv("results/test_handling_comparison/helgeland_mass_n2500_cutoff2005_pcs1500_inla_default/04_hyperparameters.csv")
+# hyperparams_result
+# prediction_results <- read.csv("results/test_handling_comparison/helgeland_mass_n2500_cutoff2005_pcs1500_inla_default/06_target_bird_predictions.csv")
+# d <- subset(prediction_results, !in_training)
+# d <- d[!duplicated(d[c("method", "id1")]), ]
+# summary_table <- do.call(rbind, lapply(
+#   split(d, d$method),
+#   function(x) {
+#     data.frame(
+#       method = x$method[1],
+#       n_birds = nrow(x),
+#       min_BV = min(x$bv_NA),
+#       max_BV = max(x$bv_NA),
+#       SD_BV = sd(x$bv_NA),
+#       median_posterior_SD = median(x$sd_NA),
+#       max_BV_difference = max(x$abs_delta_bv),
+#       percentage = 100 *
+#         max(x$abs_delta_bv) / median(x$sd_NA)
+#     )
+#   }
+# ))
+# View(summary_table)
+
+ids <- unique(as.character(pheno_data$id1[pheno_data$year_num == 2016]))
+ids <- intersect(ids, rownames(grm$grm))
+
+G16 <- grm$grm[ids, ids, drop = FALSE]
+
+mean(diag(G16))             # Mean diagonal
+mean(G16[upper.tri(G16)])   # Mean off-diagonal
+mean(diag(G16)) - mean(G16[upper.tri(G16)])  # Difference
