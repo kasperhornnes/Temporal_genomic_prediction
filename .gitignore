@@ -27,3 +27,4 @@ PLINK/
 *.tmp
 *.temp
 *~
+/results
