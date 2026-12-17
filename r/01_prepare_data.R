@@ -127,10 +127,20 @@ prepare_data <- function(
   }
 
   # Summary
+  bim_file <- sub("\\.fam$", ".bim", geno_files[2],
+                  ignore.case = TRUE)
+
+  stopifnot(file.exists(bim_file))
+
+  n_snps <- nrow(data.table::fread(bim_file,
+                                   header = FALSE))
+
   message("Data preparation complete.")
   message("Number of phenotype observations: ", nrow(pheno_data))
   message("Number of unique individuals: ", length(analysis_inds))
-  message("Years: ", min(pheno_data$year_num), " - ", max(pheno_data$year_num))
+  message("Number of SNPs after QC: ", n_snps)
+  message("Years: ", min(pheno_data$year_num),
+          " - ", max(pheno_data$year_num))
 
   list(
     pheno_data = pheno_data,

@@ -57,11 +57,11 @@ varA_prior <- NULL          # For a fixed prior, body mass: 5.2 * 0.3
 training_window <- 7
 first_year <- 1998
 last_target_year <- 2020
-plot_max_horizon <- 15
+plot_max_horizon <- 10
 
 # The main result is variation across training windows, not bootstrap intervals.
 n_boot <- 0
-save_plots <- TRUE
+save_plots <- FALSE
 
 # Cache and result paths
 cache_dir <- "results/cache"
@@ -382,3 +382,9 @@ if (save_plots) {
 }
 
 message("Rolling prediction results saved to: ", results_dir)
+
+
+
+
+#plotting for report
+#source("r/plotting/plot_rolling_prediction_report.R")

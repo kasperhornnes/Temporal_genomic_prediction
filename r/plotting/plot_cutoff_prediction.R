@@ -13,19 +13,19 @@ sys_name <- "helgeland"
 testing_tag <- "all"
 analysis_version <- "v1"
 
-# Backward example:
-# experiment_tag <- "backward"  # "forward", "backward", or "biannual"
-# train_years <- 2009:2023
-# target_years <- 1998:2008
-# model_tag <- paste0(
-#   experiment_tag, "_cutoff_", min(train_years), "_end_", max(train_years)
-# )
+#Backward example:
+experiment_tag <- "backward"  # "forward", "backward", or "biannual"
+train_years <- 2009:2023
+target_years <- 1998:2008
+model_tag <- paste0(
+  experiment_tag, "_cutoff_", min(train_years), "_end_", max(train_years)
+)
 
-# Forward example:
-experiment_tag <- "forward"
-train_years <- 1998:2010
-target_years <- 2011:2020
-model_tag <- paste0("cutoff_", max(train_years))
+# # Forward example:
+# experiment_tag <- "forward"
+# train_years <- 1998:2010
+# target_years <- 2011:2020
+# model_tag <- paste0("cutoff_", max(train_years))
 
 # Biannual example: use the model_tag used when saving that experiment's models.
 # experiment_tag <- "alternating_years"

@@ -9,6 +9,7 @@ library(MCMCglmm)
 library(HDInterval)
 library(ggplot2)
 library(tidyr)
+library(patchwork)
 
 source("r/func.R")
 source("r/01_prepare_data.R")
@@ -23,14 +24,14 @@ source("r/05_plotting.R")
 random_seed <- 2
 set.seed(random_seed)
 
-# response_colname <- "body_mass"
-# response <- "mass"
+response_colname <- "body_mass"
+response <- "mass"
 
 # response_colname <- "thr_tarsus"
 # response <- "tarsus"
 
-response_colname <- "thr_wing"
-response <- "wing"
+# response_colname <- "thr_wing"
+# response <- "wing"
 
 # Helgeland islands
 isls <- c(20, 22, 23, 24, 26, 27, 28, 33, 331, 332, 34, 35, 38)
@@ -63,7 +64,7 @@ target_years <- 2011:2020
 # Set n_boot = 0 to skip calculating confidence intervals.
 n_boot <- 0
 show_bootstrap <- FALSE
-save_plots <- TRUE
+save_plots <- FALSE
 compare_years <- c(2011, 2020)
 
 # Cache and file paths
@@ -117,7 +118,6 @@ prepared <- load_or_run(
 
 pheno_data <- prepared$pheno_data
 
-
 # Construct PCs and GRM
 pcs_file <- file.path(
   cache_dir, paste0("pcs_", run_tag, "_nPCs_max=", n_pcs_available, ".rds")
@@ -134,6 +134,13 @@ pcs <- load_or_run(
     )
   }
 )
+
+#getting number of SNPs after LD pruning, for thesis
+n_snps_pruned <- length(readLines(
+  paste0(pcs$pruned_bfile, ".bim")
+))
+n_snps_pruned
+
 
 grm_file <- file.path(cache_dir, paste0("grm_", run_tag, "_LDpruned.rds"))
 
@@ -191,6 +198,7 @@ fit_bpcrr <- load_or_run(
   }
 )
 
+
 # Evaluate prediction accuracy
 eval_gblup <- evaluate_target_years(
   fit = fit_gblup,
@@ -222,10 +230,20 @@ relatedness_by_year <- calculate_temporal_relatedness(
   train_years = base_train_years,
   target_years = target_years
 )
-
 relatedness_by_year
 
 # Plot results
+
+plot_overall_accuracy(
+  evaluation_data = evaluation_all_years,
+  min_year = min(target_years),
+  max_year = max(target_years),
+  show_ci = show_bootstrap
+)
+
+print(plot_overall_accuracy)
+
+
 plot_unseen <- plot_unseen_accuracy(
   evaluation_data = evaluation_all_years,
   min_year = min(target_years),
@@ -296,46 +314,15 @@ if (save_plots) {
 }
 
 
-# Report plot (run separately when needed)
+#Plots for the report (run separately when needed
 
-#source("scripts/plot_cutoff_prediction.R")
 
-# Additional experiment diagnostics
+#source("r/plotting/plot_cutoff_prediction.R")
 
-# Compare the model fitted with test phenotypes set to NA versus test rows removed.
+#source("r/plotting/plot_relatedness_report.R")
 
-# source('r/06_compare_test_handling_fixed.R')
 
-# overall_results <- read.csv("results/test_handling_comparison/helgeland_mass_n2500_cutoff2005_pcs1500_inla_default/01_bv_overall.csv")
-# overall_results
-# hyperparams_result <- read.csv("results/test_handling_comparison/helgeland_mass_n2500_cutoff2005_pcs1500_inla_default/04_hyperparameters.csv")
-# hyperparams_result
-# prediction_results <- read.csv("results/test_handling_comparison/helgeland_mass_n2500_cutoff2005_pcs1500_inla_default/06_target_bird_predictions.csv")
-# d <- subset(prediction_results, !in_training)
-# d <- d[!duplicated(d[c("method", "id1")]), ]
-# summary_table <- do.call(rbind, lapply(
-#   split(d, d$method),
-#   function(x) {
-#     data.frame(
-#       method = x$method[1],
-#       n_birds = nrow(x),
-#       min_BV = min(x$bv_NA),
-#       max_BV = max(x$bv_NA),
-#       SD_BV = sd(x$bv_NA),
-#       median_posterior_SD = median(x$sd_NA),
-#       max_BV_difference = max(x$abs_delta_bv),
-#       percentage = 100 *
-#         max(x$abs_delta_bv) / median(x$sd_NA)
-#     )
-#   }
-# ))
-# View(summary_table)
+#Getting number of birds in target years for thesis
 
-ids <- unique(as.character(pheno_data$id1[pheno_data$year_num == 2016]))
-ids <- intersect(ids, rownames(grm$grm))
+#source("r/helpers/count_birds_per_year.R")
 
-G16 <- grm$grm[ids, ids, drop = FALSE]
-
-mean(diag(G16))             # Mean diagonal
-mean(G16[upper.tri(G16)])   # Mean off-diagonal
-mean(diag(G16)) - mean(G16[upper.tri(G16)])  # Difference

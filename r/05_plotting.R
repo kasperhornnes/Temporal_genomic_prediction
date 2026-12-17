@@ -72,6 +72,80 @@ plot_unseen_accuracy <- function(
   p
 }
 
+
+plot_overall_accuracy <- function(
+    evaluation_data,
+    min_year = NULL,
+    max_year = NULL,
+    show_ci = FALSE
+) {
+  plot_data <- evaluation_data |>
+    dplyr::filter(!is.na(accuracy_overall))
+
+  if (!is.null(min_year)) {
+    plot_data <- dplyr::filter(plot_data, target_year >= min_year)
+  }
+  if (!is.null(max_year)) {
+    plot_data <- dplyr::filter(plot_data, target_year <= max_year)
+  }
+  if (nrow(plot_data) == 0L) {
+    stop("No overall accuracy values available to plot.")
+  }
+
+  if (show_ci) {
+
+    ci_cols <- c("accuracy_overall_ci_lower", "accuracy_overall_ci_upper")
+    if (!all(ci_cols %in% names(plot_data))) {
+      stop("Bootstrap CI columns are missing from evaluation_data.")
+    }
+    if (!any(is.finite(plot_data$accuracy_overall_ci_lower) &
+             is.finite(plot_data$accuracy_overall_ci_upper))) {
+      stop("No bootstrap intervals available. Evaluate with n_boot > 0.")
+    }
+  }
+
+  p <- ggplot2::ggplot(
+    plot_data,
+    ggplot2::aes(x = target_year, y = accuracy_overall, color = method)
+  ) +
+    ggplot2::geom_hline(
+      yintercept = 0, linetype = "dashed", linewidth = 0.5,
+      color = "grey60"
+    ) +
+    ggplot2::geom_line(linewidth = 1) +
+    ggplot2::geom_point(size = 2.8) +
+    ggplot2::scale_x_continuous(breaks = sort(unique(plot_data$target_year))) +
+    ggplot2::scale_color_brewer(palette = "Dark2") +
+    ggplot2::labs(
+      title = "Temporal genomic prediction accuracy",
+      subtitle = "Overall accuracy including birds observed in the training period",
+      x = "Prediction year",
+      y = "Predictive correlation (Pearson r)",
+      color = "Method"
+    ) +
+    ggplot2::theme_minimal(base_size = 13) +
+    ggplot2::theme(
+      panel.grid.minor = ggplot2::element_blank(),
+      legend.position = "top",
+      axis.text.x = ggplot2::element_text(angle = 45, hjust = 1),
+      plot.title = ggplot2::element_text(face = "bold")
+    )
+
+  if (show_ci) {
+    p <- p + ggplot2::geom_errorbar(
+      ggplot2::aes(
+        ymin = accuracy_unseen_ci_lower,
+        ymax = accuracy_unseen_ci_upper
+      ),
+      width = 0.12, linewidth = 0.6, alpha = 0.75,
+      na.rm = TRUE
+    )
+  }
+
+  p
+}
+
+
 plot_relatedness_over_time <- function(
     relatedness_data,
     min_year = NULL,
@@ -291,6 +365,7 @@ plot_temporal_unseen_accuracy <- function(
     ) +
     ggplot2::scale_color_manual(
       values = method_colors,
+      labels = c("GAM", "BPCRR"),
       name = NULL
     ) +
     ggplot2::scale_linetype_manual(
@@ -298,6 +373,7 @@ plot_temporal_unseen_accuracy <- function(
         "GBLUP" = "solid",
         "BPCRR" = "dashed"
       ),
+      labels = c("GAM", "BPCRR"),
       name = NULL
     ) +
     ggplot2::scale_x_continuous(

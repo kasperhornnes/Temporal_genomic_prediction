@@ -128,7 +128,7 @@ evaluate_temporal_model <- function(
     stop("The fitted model does not contain training years.")
   }
   if (target_year %in% fit$train_years) {
-    stop("Target year ", target_year, " is included in the training years.")
+    message("Target year ", target_year, " is included in the training years.")
   }
   if (is.null(fit$training_birds)) {
     stop("The fitted model does not contain training bird IDs.")
